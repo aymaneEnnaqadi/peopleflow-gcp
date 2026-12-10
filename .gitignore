@@ -1,0 +1,13 @@
+# Local tooling and generated files
+.codex/
+graphify-out/
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.DS_Store
+
+# Local environment settings
+.env
+.env.*
+!.env.example
