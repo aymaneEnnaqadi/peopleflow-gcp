@@ -3,7 +3,7 @@
 import functions_framework
 from google.cloud import bigquery
 
-PROJECT_ID = "data-marocbootcamps-v1"
+PROJECT_ID = "data-eng-gcp-517318"
 DATASET = "hr_dataset"
 TABLE = "fct_hr_snapshot_unpartitioned"
 BUCKET = f"{PROJECT_ID}-hr-uploads"
