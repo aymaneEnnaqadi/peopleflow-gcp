@@ -1,224 +1,100 @@
-# Pipeline — GCS + Cloud Run function, triggered by Airflow
+# HR data pipeline on Google Cloud
 
-**Pipeline**
+**English** · [Français](README.fr.md)
 
-## Objective
+![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB) ![Docker](https://img.shields.io/badge/Docker-2496ED) ![Airflow](https://img.shields.io/badge/Apache_Airflow-017CEE) ![BigQuery](https://img.shields.io/badge/BigQuery-4285F4)
 
-One file, one function: `fct_hr_snapshot.csv` sits in a GCS bucket, and
-an Airflow DAG tells a Cloud Run function to load it into
-`hr_dataset.fct_hr_snapshot_unpartitioned` (the table from
-`lesson_5_bigquery`) on demand.
+I built a batch pipeline to make HR data available for SQL analysis. It moves a CSV from Cloud Storage into BigQuery so an analyst can compare payroll, overtime and leave across **12 months**.
 
-```
-GCS bucket (fct_hr_snapshot.csv already uploaded)
-   ↑ read by
-Cloud Run function (main.py: load_hr_snapshot) ← HTTP POST + ID token
-   ↑ triggered by
-Airflow DAG (dags/hr_snapshot_pipeline_dag.py), on Cloud Composer
-         → BigQuery load job (append into fct_hr_snapshot_unpartitioned)
-```
+**Verified on 15 December 2026.** A manual Airflow run reported **12,000 rows loaded**. BigQuery showed **48,000 rows in the table** when I checked it. The first figure measures one load. The second counts all rows stored, including any repeats.
 
-### Why Airflow instead of Eventarc
+![Airflow task log showing rows_loaded of 12000, the source CSV and the BigQuery table](docs/images/load-log.jpg)
 
-An earlier version of this lab wired a GCS → Eventarc trigger straight
-to the function: upload a file, Eventarc notices, the function runs
-automatically. That's a **push** model and it's genuinely the simpler
-wiring for a single file landing once.
+## Architecture
 
-This version swaps it for a **pull** model: Airflow decides when the
-function runs (on a schedule, or a manual "Trigger DAG" click), the
-same way `lesson_5_airflow` and the capstone project both call Cloud
-Run functions from a DAG. Nothing watches the bucket anymore — the
-function just reads whatever is at `gs://.../fct_hr_snapshot.csv` when
-it's called, so the file has to already be there. The trade-off to
-point out to students: push reacts to data arriving, pull reacts to a
-schedule or a human — most real orchestrated pipelines (and the rest
-of this course) use the pull model, because it's easier to retry,
-backfill, and chain after other tasks.
-
-## Project layout
-
-```
-lesson_5_pipeline/
-├── README.md
-├── main.py           <- the one function: load_hr_snapshot (HTTP-triggered)
-├── requirements.txt
-├── Dockerfile
-├── cloudbuild.yaml    <- builds the image and pushes it to Artifact Registry (deploy is a separate step)
-└── dags/
-    └── hr_snapshot_pipeline_dag.py   <- Airflow DAG that triggers the function
+```mermaid
+flowchart TD
+    Git[GitHub · main] --> Build[Cloud Build] --> Registry[Artifact Registry]
+    Registry -->|Manual deployment| Run[Cloud Run · Python]
+    DAG[Cloud Composer · Airflow] -->|Daily or manual POST| Run
+    Run -->|Submit load job| BQ[BigQuery]
+    GCS[Cloud Storage · CSV] -->|Read file| BQ
 ```
 
-## Prerequisite
+Airflow decides **when** to run. Cloud Run describes **what** to load. BigQuery reads the file directly, so the CSV never passes through an Airflow worker.
 
-This lab loads into `hr_dataset.fct_hr_snapshot_unpartitioned`, created in
-`lesson_5_bigquery`. Run that lab's `sql/00` and `sql/01` first if you
-haven't (the table must exist — this function only appends to it).
+## From source file to verified load
 
-You'll also need a Cloud Composer environment to run the DAG. If you've
-already created `bootcamp-composer` for `lesson_5_airflow`, reuse it —
-otherwise follow that lab's "Deploying to Cloud Composer" step 1 first.
+### 1. Stage the HR data
 
-## Setup
+I placed `fct_hr_snapshot.csv` in a nonpublic bucket in Paris (`europe-west9`). The file contains 16 columns and 12,000 data rows. A fixed path lets the file producer and the scheduled task work independently. The file must be present before the task starts.
 
-Replace `your-project-id` below with your real project ID everywhere.
+<details><summary>Cloud Storage · source object and access status</summary>
 
-### 1. Enable the APIs
+![HR CSV in the upload bucket](docs/images/cloud-storage.jpg)
 
-```bash
-gcloud services enable run.googleapis.com artifactregistry.googleapis.com \
-  storage.googleapis.com cloudbuild.googleapis.com \
-  --project=your-project-id
+</details>
+
+### 2. Package and version the Python service
+
+The [Dockerfile](Dockerfile) installs the [dependencies](requirements.txt) on Python 3.12 and serves `load_hr_snapshot` on port 8080. A push to `main` triggers [Cloud Build](cloudbuild.yaml), which builds and publishes the image. I use the short Git commit hash as the tag so I can trace an image back to its source.
+
+<details><summary>Cloud Build and Artifact Registry · follow commit fadc73f from build to image</summary>
+
+![Successful build triggered by a push to main](docs/images/cloud-build.png)
+
+![Registry image versions including the matching tag fadc73f](docs/images/registry.jpg)
+
+</details>
+
+### 3. Deploy the loader and check access
+
+I deployed the image separately to Cloud Run. Revision `00004-c8g` served 100% of traffic at capture time. The [Python handler](main.py) submits a BigQuery load job, skips the CSV header and waits for the job to finish before returning its row count.
+
+The DAG sends a Google ID token. **Cloud Run currently allows public invocation**, so anyone who can reach the endpoint can start a load. My first production change would be to require IAM authentication and grant Cloud Run Invoker to the Composer service account. The loader needs permission to read the object, create BigQuery jobs and write to the destination table.
+
+<details><summary>Cloud Run · traffic distribution and authentication setting</summary>
+
+![Four revisions with all traffic routed to the latest](docs/images/cloud-run.jpg)
+
+![Allow public access selected in Cloud Run](docs/images/security.jpg)
+
+</details>
+
+### 4. Orchestrate the load
+
+I used Cloud Composer to host the [Airflow DAG](dags/hr_snapshot_pipeline_dag.py). Its single Python task sends an HTTP POST with a 120-second timeout. The daily schedule allows manual runs too. Disabling catchup avoids automatically replaying past dates against today’s file. An HTTP error fails the task and Airflow allows one retry.
+
+<details><summary>Composer and Airflow · running environment and successful manual task</summary>
+
+![Running airflow-orchestrator environment in europe-west9](docs/images/composer.jpg)
+
+![Successful trigger_load_hr_snapshot task on 15 December](docs/images/airflow.jpg)
+
+</details>
+
+### 5. Validate the result
+
+The task log above shows the source URI, destination and output count returned by the loader. I checked the table schema and total separately in BigQuery.
+
+<details><summary>BigQuery · 16 fields and 48,000 stored rows</summary>
+
+![Destination schema with payroll, leave and movement fields](docs/images/schema.jpg)
+
+![BigQuery storage details showing 48,000 rows](docs/images/bigquery.jpg)
+
+</details>
+
+**Handling retries.** The loader uses `WRITE_APPEND`. If the file stays in place, the next daily run adds the same rows again. A timeout can also trigger a retry while the original job finishes. I would use the bucket, object name and object generation to identify each load, then check the existing job before retrying. This would let a replacement file load once while preventing repeats of the same version.
+
+## Reproduce and check one load
+
+1. Create an upload bucket and an existing BigQuery table matching the [schema](docs/images/schema.jpg) in a compatible location. Set the project, bucket, dataset and table in [main.py](main.py). Supply a matching CSV named `fct_hr_snapshot.csv`.
+2. Create the Docker repository `hr-pipeline` in `europe-west9`. Connect the GitHub trigger to [cloudbuild.yaml](cloudbuild.yaml) and give its build identity permission to publish images and write logs.
+3. Deploy the tagged image with the runtime permissions described in step 3. Require authentication and grant the Composer identity permission to invoke the service.
+4. Set `FUNCTION_URL` in the DAG, upload it to the Composer DAG folder and place the CSV in the bucket. Run the query below before and after one manual trigger with no concurrent writes. Compare the difference with `rows_loaded` in the task log.
+
+```sql
+SELECT COUNT(*) AS total_rows
+FROM `YOUR_PROJECT.hr_dataset.fct_hr_snapshot_unpartitioned`;
 ```
-
-### 2. Create the Artifact Registry repo and the upload bucket
-
-```bash
-gcloud artifacts repositories create hr-pipeline \
-  --repository-format=docker \
-  --location=europe-west9 \
-  --project=your-project-id
-
-gcloud storage buckets create gs://your-project-id-hr-uploads \
-  --location=europe-west9 \
-  --project=your-project-id
-```
-
-### 3. Build the image and push it to Artifact Registry
-
-`gcloud builds submit` runs as the **Cloud Build service account**
-(`{PROJECT_NUMBER}@cloudbuild.gserviceaccount.com`), not as you. On
-projects created after mid-2024, this account no longer gets the old
-automatic Editor role, so the first build fails with a permission
-error unless you grant it explicitly:
-
-```bash
-PROJECT_NUMBER=$(gcloud projects describe your-project-id --format='value(projectNumber)')
-
-gcloud projects add-iam-policy-binding your-project-id \
-  --member="serviceAccount:${PROJECT_NUMBER}@cloudbuild.gserviceaccount.com" \
-  --role="roles/artifactregistry.writer"
-
-gcloud projects add-iam-policy-binding your-project-id \
-  --member="serviceAccount:${PROJECT_NUMBER}@cloudbuild.gserviceaccount.com" \
-  --role="roles/logging.logWriter"
-```
-
-```bash
-cd lesson_5_pipeline
-gcloud builds submit --config=cloudbuild.yaml --project=your-project-id
-```
-
-This runs the 2 steps in `cloudbuild.yaml`: build the image, push it to the
-`hr-pipeline` Artifact Registry repo. Nothing is deployed yet — check
-Artifact Registry to confirm the image landed:
-
-```bash
-gcloud artifacts docker images list \
-  europe-west9-docker.pkg.dev/your-project-id/hr-pipeline \
-  --project=your-project-id
-```
-
-### 4. Deploy that image to Cloud Run
-
-```bash
-gcloud run deploy load-hr-snapshot \
-  --image=europe-west9-docker.pkg.dev/your-project-id/hr-pipeline/load-hr-snapshot:latest \
-  --region=europe-west9 \
-  --no-allow-unauthenticated \
-  --project=your-project-id
-```
-
-`cloudbuild.yaml` tags the image `$SHORT_SHA` (the build's short commit
-hash), not `latest` — replace `latest` above with the actual tag shown by
-step 3's `gcloud artifacts docker images list`, or in the Cloud Build logs.
-
-The function is private (`--no-allow-unauthenticated`) — only callers
-that present a valid ID token (like the DAG below) can invoke it.
-
-### 5. Grant the two runtime service accounts what they each need
-
-Two different identities are involved from here on — don't merge their
-permissions, even though by default they happen to be the *same*
-Compute Engine default SA (unless you picked custom ones):
-
-**a) The Cloud Run service's own runtime identity** — this is who
-`main.py` runs *as* when the function executes, so it's the one that
-needs to talk to BigQuery and read the CSV from GCS:
-
-```bash
-PROJECT_NUMBER=$(gcloud projects describe your-project-id --format='value(projectNumber)')
-RUNTIME_SA="${PROJECT_NUMBER}-compute@developer.gserviceaccount.com"  # or your --service-account if you set a custom one on deploy
-
-gcloud projects add-iam-policy-binding your-project-id \
-  --member="serviceAccount:${RUNTIME_SA}" \
-  --role="roles/bigquery.dataEditor"
-
-gcloud projects add-iam-policy-binding your-project-id \
-  --member="serviceAccount:${RUNTIME_SA}" \
-  --role="roles/bigquery.jobUser"
-
-gcloud storage buckets add-iam-policy-binding gs://your-project-id-hr-uploads \
-  --member="serviceAccount:${RUNTIME_SA}" \
-  --role="roles/storage.objectViewer"
-```
-
-**b) Composer's own service account** — this is who the DAG task runs
-*as*, so it's the one that needs permission to call the (private)
-Cloud Run service over HTTP:
-
-```bash
-COMPOSER_SA="${PROJECT_NUMBER}-compute@developer.gserviceaccount.com"  # same account as (a) by default
-
-gcloud run services add-iam-policy-binding load-hr-snapshot \
-  --region=europe-west9 \
-  --project=your-project-id \
-  --member="serviceAccount:${COMPOSER_SA}" \
-  --role="roles/run.invoker"
-```
-
-Composer does **not** need any BigQuery role for this DAG — it never
-touches BigQuery directly, it only POSTs to the function and lets the
-function's own identity do the BigQuery work.
-
-### 6. Upload the DAG
-
-```bash
-gcloud composer environments describe bootcamp-composer \
-  --location=europe-west9 --project=your-project-id \
-  --format="value(config.dagGcsPrefix)"
-
-gcloud storage cp dags/hr_snapshot_pipeline_dag.py gs://<dags-bucket>/dags/
-```
-
-(or drag-and-drop it into that folder via the Cloud Storage console).
-Composer syncs new DAGs within a minute or two.
-
-### 7. Trigger it
-
-First, make sure the file is actually in the bucket — nothing uploads
-it for you anymore:
-
-```bash
-gcloud storage cp ../lesson_5_bigquery/data/fct_hr_snapshot.csv \
-  gs://your-project-id-hr-uploads/
-```
-
-Then: Console → **Composer** → your environment → **Open Airflow UI** →
-find `hr_snapshot_pipeline` in the DAG list → toggle it **On** → click
-the **▶ Trigger DAG** button.
-
-Check it landed:
-
-```bash
-bq query --use_legacy_sql=false \
-  'SELECT COUNT(*) FROM `your-project-id.hr_dataset.fct_hr_snapshot_unpartitioned`'
-```
-
-(1179 if this is the first load; re-triggering the DAG against the same
-file appends another 1179 rows — `main.py` uses `WRITE_APPEND`, on
-purpose, to keep the function itself simple. See exercises for what a
-production version would need instead.)
-
-Watch it happen live: `gcloud run services logs tail load-hr-snapshot --region=europe-west9`
-(the Cloud Run side), and the task logs in the Airflow UI (the DAG side).
