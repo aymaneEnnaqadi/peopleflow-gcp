@@ -6,7 +6,7 @@ from google.cloud import bigquery
 PROJECT_ID = "data-eng-gcp-517318"
 DATASET = "hr_dataset"
 TABLE = "fct_hr_snapshot_unpartitioned"
-BUCKET = f"{PROJECT_ID}-hr-uploads"
+BUCKET = "data-eng-gcp-hr-uploads"
 TARGET_FILE_NAME = "fct_hr_snapshot.csv"
 
 bq_client = bigquery.Client(project=PROJECT_ID)
