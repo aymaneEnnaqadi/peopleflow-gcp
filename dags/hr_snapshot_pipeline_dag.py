@@ -5,7 +5,9 @@ from datetime import datetime
 from airflow import DAG
 from airflow.operators.python import PythonOperator
 
-FUNCTION_URL = "https://load-hr-snapshot-929618233815.europe-west9.run.app"
+
+FUNCTION_URL = "https://load-hr-snapshot-1039516788730.europe-west9.run.app"
+
 
 
 def trigger_load_hr_snapshot(**_) -> None:
