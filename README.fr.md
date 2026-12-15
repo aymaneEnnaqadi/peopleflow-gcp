@@ -1,4 +1,4 @@
-# Pipeline de données RH sur Google Cloud
+# PeopleFlow — Pipeline de données RH de bout en bout sur Google Cloud
 
 [English](README.md) · **Français**
 
