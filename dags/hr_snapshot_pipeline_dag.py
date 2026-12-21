@@ -37,8 +37,8 @@ with DAG(
     schedule_interval="@daily",
     start_date=datetime(2026, 1, 1),
     catchup=False,
-    default_args={"owner": "data-eng-bootcamp", "retries": 1},
-    tags=["lesson_5", "pipeline", "hr"],
+    default_args={"owner": "Data-Eng-gcp", "retries": 1},
+    tags=["pipeline", "hr"],
 ) as dag:
 
     trigger_load_hr_snapshot_task = PythonOperator(

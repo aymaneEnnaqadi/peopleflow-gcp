@@ -2,13 +2,31 @@
 
 **English** · [Français](README.fr.md)
 
-![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB) ![Docker](https://img.shields.io/badge/Docker-2496ED) ![Airflow](https://img.shields.io/badge/Apache_Airflow-017CEE) ![BigQuery](https://img.shields.io/badge/BigQuery-4285F4)
+![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)
+![Docker](https://img.shields.io/badge/Docker-2496ED?logo=docker&logoColor=white)
+![Airflow](https://img.shields.io/badge/Apache_Airflow-Cloud_Composer-017CEE?logo=apacheairflow&logoColor=white)
+![Cloud Run](https://img.shields.io/badge/Cloud_Run-4285F4?logo=googlecloud&logoColor=white)
+![BigQuery](https://img.shields.io/badge/BigQuery-669DF6?logo=googlebigquery&logoColor=white)
+![Cloud Build](https://img.shields.io/badge/CI%2FCD-Cloud_Build-4285F4?logo=googlecloud&logoColor=white)
 
 I built a batch pipeline to make HR data available for SQL analysis. It moves a CSV from Cloud Storage into BigQuery so an analyst can compare payroll, overtime and leave across **12 months**.
 
 **Verified on 15 December 2026.** A manual Airflow run reported **12,000 rows loaded**. BigQuery showed **48,000 rows in the table** when I checked it. The first figure measures one load. The second counts all rows stored, including any repeats.
 
 ![Airflow task log showing rows_loaded of 12000, the source CSV and the BigQuery table](docs/images/load-log.jpg)
+
+---
+
+## What this project demonstrates
+
+| Skill | Where |
+| --- | --- |
+| **Orchestration** with Apache Airflow on Cloud Composer (schedule, retries, no catchup) | [dags/hr_snapshot_pipeline_dag.py](dags/hr_snapshot_pipeline_dag.py) |
+| **Serverless ingestion**: a containerized Python service on Cloud Run | [main.py](main.py), [Dockerfile](Dockerfile) |
+| **Warehouse loading**: BigQuery load jobs read straight from Cloud Storage | `load_table_from_uri` in [main.py](main.py) |
+| **CI/CD**: every push to `main` builds an image tagged with the Git commit | [cloudbuild.yaml](cloudbuild.yaml), Artifact Registry |
+| **Service-to-service auth**: the DAG calls Cloud Run with a Google ID token | `fetch_id_token` in the DAG |
+| **Verification and honest trade-offs**: row counts checked in BigQuery, duplicate and security risks documented | [Validate the result](#5-validate-the-result) |
 
 ## Architecture
 
@@ -98,3 +116,31 @@ The task log above shows the source URI, destination and output count returned b
 SELECT COUNT(*) AS total_rows
 FROM `YOUR_PROJECT.hr_dataset.fct_hr_snapshot_unpartitioned`;
 ```
+
+## Project structure
+
+```text
+.
+├── dags/
+│   └── hr_snapshot_pipeline_dag.py  # Airflow DAG: daily POST to the Cloud Run loader
+├── main.py                          # Cloud Run handler: GCS -> BigQuery load job
+├── Dockerfile                       # Python 3.12 image served by functions-framework
+├── requirements.txt                 # Python dependencies
+├── cloudbuild.yaml                  # build + push the image on every push to main
+└── docs/images/                     # GCP screenshots used in this README
+```
+
+## What I would add next
+
+- **Private Cloud Run service**: require IAM authentication and grant Cloud Run Invoker to the Composer service account only.
+- **Idempotent loads**: key each load on bucket + object + generation so retries and daily runs never duplicate rows.
+- **Partitioned table**: partition the BigQuery table by snapshot month to cut query cost.
+- **Event-driven trigger**: start the DAG when a new file lands (GCS sensor or Eventarc) instead of on a fixed schedule.
+- **Configuration and deploy in CI**: move project, bucket and table names to environment variables, and add a `gcloud run deploy` step to Cloud Build.
+
+## About
+
+Built by **Aymane Ennaqadi**, Data Engineer.
+
+[![LinkedIn](https://img.shields.io/badge/LinkedIn-ennaqadi--aymane-0A66C2?logo=linkedin&logoColor=white)](https://www.linkedin.com/in/ennaqadi-aymane)
+[![GitHub](https://img.shields.io/badge/GitHub-aymaneEnnaqadi-181717?logo=github&logoColor=white)](https://github.com/aymaneEnnaqadi)

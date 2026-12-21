@@ -1,10 +1,10 @@
-# Local tooling and generated files
-.codex/
-graphify-out/
+# Python
 __pycache__/
 *.py[cod]
 .venv/
 venv/
+
+# OS
 .DS_Store
 
 # Local environment settings
