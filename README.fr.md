@@ -30,14 +30,9 @@ J’ai développé un pipeline de traitement par lots pour permettre aux analyst
 
 ## Architecture
 
-```mermaid
-flowchart TD
-    Git[GitHub · main] --> Build[Cloud Build] --> Registry[Artifact Registry]
-    Registry -->|Déploiement manuel| Run[Cloud Run · Python]
-    DAG[Cloud Composer · Airflow] -->|Appel quotidien ou manuel| Run
-    Run -->|Lance le chargement| BQ[BigQuery]
-    GCS[Cloud Storage · CSV] -->|Lecture du fichier| BQ
-```
+![Architecture de PeopleFlow : CI/CD avec Cloud Build à gauche, orchestration Airflow à droite, Cloud Run chargeant BigQuery](architecture_new.png)
+
+*Le DAG s’exécute actuellement chaque jour ou à la demande. Le capteur GCS du schéma est le déclencheur prévu (voir [Prochaines améliorations](#prochaines-améliorations)).*
 
 Airflow décide **quand** lancer le traitement. Cloud Run précise **quel fichier** charger et **dans quelle table**. BigQuery lit directement le CSV dans le bucket, ce qui évite de transférer le fichier via Airflow.
 

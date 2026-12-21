@@ -30,14 +30,9 @@ I built a batch pipeline to make HR data available for SQL analysis. It moves a 
 
 ## Architecture
 
-```mermaid
-flowchart TD
-    Git[GitHub · main] --> Build[Cloud Build] --> Registry[Artifact Registry]
-    Registry -->|Manual deployment| Run[Cloud Run · Python]
-    DAG[Cloud Composer · Airflow] -->|Daily or manual POST| Run
-    Run -->|Submit load job| BQ[BigQuery]
-    GCS[Cloud Storage · CSV] -->|Read file| BQ
-```
+![PeopleFlow architecture: Cloud Build CI/CD on the left, Airflow orchestration on the right, Cloud Run loading into BigQuery](architecture_new.png)
+
+*The DAG currently runs daily or on demand. The GCS sensor shown in the diagram is the planned trigger (see [What I would add next](#what-i-would-add-next)).*
 
 Airflow decides **when** to run. Cloud Run describes **what** to load. BigQuery reads the file directly, so the CSV never passes through an Airflow worker.
 
